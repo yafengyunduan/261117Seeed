@@ -81,6 +81,7 @@ def simulate(cfg, options, settings, args):
         search_timeout_s={phase.lower():seconds for phase,seconds in state.timeouts.items()}, search_failure_traces=trials,
         robot_control=options['robot_control'],
         grasp_ready_pose=grasp.ready_settings(cfg),
+        grasp_target_offset_base_m=grasp.target_offset_base_m(cfg).tolist(),
         view_joints_deg=view_joints, arm_joint_limits_deg=np.degrees(limits).tolist(),
         place_pose=grasp.placement_pose(cfg,args.place_xyz_m,args.place_rpy_deg).tolist(),
         synthetic_press_poses={k:v.tolist() for k,v in poses.items()},

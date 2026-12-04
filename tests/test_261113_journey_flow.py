@@ -79,13 +79,17 @@ class JourneyMethodTests(unittest.TestCase):
     def test_successful_grasp_and_place_restore_head_then_wait_for_c(self):
         self.flow.want_grasp, self.flow.grasp_after = True, 100.
         self.flow.last_snapshot, self.flow.last = self.snapshot(100.1), ['synthetic grasp']
+        self.flow.cfg['grasp_pipeline'] = {'grasp': {'target_offset_base_m': [0., .05, 0.]}}
         best = NS(position=np.array([0., 0., .4]), tcp_rotation=np.eye(3))
         with patch('utils.ordinary_grasp.select_best_grasp', return_value=best), \
                 patch('utils.camera_utils.compose_cam_to_base_transform', return_value=np.eye(4)), \
-                patch('utils.transforms.transform_grasp_pose_to_base', return_value=((0.,)*6, (0.,)*6)), \
                 patch.object(journey.grasp, 'pick_and_place', return_value=True) as pick:
             self.flow.pick(self.snapshot(100.2))
         pick.assert_called_once()
+        _, target, pregrasp, _, place, *_ = pick.call_args.args
+        np.testing.assert_allclose([target[1], pregrasp[1]], [.05, .05])
+        self.assertIs(place, self.flow.place)
+        np.testing.assert_allclose(place, np.eye(4))
         self.flow.robot.head_up.assert_called_once()
         self.assertEqual(self.flow.state.phase, 'WAIT_CALL')
         self.assertIsNone(self.flow.state.deadline)

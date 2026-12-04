@@ -89,8 +89,10 @@ Jetson 完成引擎构建后可运行 `scripts/rebot-run --dry-run` 预览，或
 - `search_timeout_s` 分别设置外呼、楼层按键和 LCD 单轮搜索时间，当前为 10、15、10 秒。
 - `search_retry_delta_deg` 设置每次超时抬头的 [J2, J3] 相对增量。当前从实测角度减 15°、减 25°，最多重试两次，各轴按 URDF 限位缩短动作。
 - `grasp_place.xyz_m`：抓取后放置点，base 坐标系 end_link XYZ，米。
-- `elevator.target_offset_base_m` 设置外呼和楼层按键共用的 base XYZ 补偿，当前为 `[0.040, 0.050, 0.023]` 米。
+- `elevator.target_offset_base_m` 设置外呼和楼层按键共用的 base XYZ 补偿，当前为 `[0.043, 0.055, 0.023]` 米。
 - `elevator.floor_cache_until_update`：当前总流程的楼层持续缓存开关。
+
+`config/default.yaml` 的 `grasp_pipeline.grasp.target_offset_base_m` 设置夹取目标和前置点的 base XYZ 补偿，当前为 `[0.0, 0.050, 0.0]` 米。
 
 `config/261113_my_journey.yaml` 管理停稳检查、到站超时和 LCD 识别阈值。
 配置保留当前机器的实测调试值；坐标、工具偏移和补偿需结合实际安装核对。

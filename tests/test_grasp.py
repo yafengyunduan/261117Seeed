@@ -5,6 +5,7 @@ import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
+import numpy as np
 from elevator import grasp,app
 
 class GraspTests(unittest.TestCase):
@@ -28,7 +29,9 @@ class GraspTests(unittest.TestCase):
         robot.move_ready_in_stages.assert_called_once()
 
     def test_execute_calls_original_main_with_same_config(self):
-        cfg={"robot":{"ready_pose":{"x":.3}}};original=SimpleNamespace(main=Mock(return_value=0))
+        cfg={"robot":{"ready_pose":{"x":.3}},
+             "grasp_pipeline":{"grasp":{"target_offset_base_m":[0., .05, 0.]}}}
+        original=SimpleNamespace(main=Mock(return_value=0))
         args=Namespace(execute=True,config=Path("config/default.yaml"))
         argv=sys.argv
         with patch.object(grasp,"original_main",return_value=original):
@@ -36,6 +39,13 @@ class GraspTests(unittest.TestCase):
         original.main.assert_called_once()
         self.assertIs(original.load_config("any"),cfg)
         self.assertIs(sys.argv,argv)
+        # The default compensation follows base Y even with a rotated tool.
+        pose = np.array([[0., -1., 0., .2], [1., 0., 0., .1],
+                         [0., 0., 1., .3], [0., 0., 0., 1.]])
+        driver = SimpleNamespace(get_tcp_pose=lambda: pose)
+        compensated = original._cam_to_base(np.eye(4), driver, cfg)
+        np.testing.assert_allclose(compensated[:3, 3], [.2, .15, .3])
+        np.testing.assert_allclose(compensated[:3, :3], pose[:3, :3])
 
     def test_original_exit_or_home_exception_always_runs_final_disconnect(self):
         for error in (None,RuntimeError("home failed"),KeyboardInterrupt()):

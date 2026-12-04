@@ -30,6 +30,8 @@ def run(cfg,args):
         module=original_main()
         # Only this in-memory module is changed; the original file stays intact.
         module.load_config=lambda path:cfg
+        module._cam_to_base = lambda hand_eye, driver, config: cam_to_base_transform(
+            driver.get_tcp_pose(), hand_eye, config)
         arm_type, driver_type = sdk_types((cfg.get("robot") or {}).get("repo_root"))
         arms = []
         def make_arm(*a, **kw):
@@ -67,6 +69,22 @@ def run(cfg,args):
 
 def ready_settings(cfg):
     return cfg.get("robot",{}).get("ready_pose",dict(x=.25,y=0.,z=.35,roll=0.,pitch=1.2,yaw=0.,duration=3.))
+
+
+def target_offset_base_m(cfg):
+    settings = cfg.get("grasp_pipeline", {}).get("grasp", {})
+    offset = np.asarray(settings.get("target_offset_base_m", (0., 0., 0.)), dtype=float)
+    if offset.shape != (3,) or not np.isfinite(offset).all():
+        raise ValueError("grasp_pipeline.grasp.target_offset_base_m 需要三个有限米值")
+    return offset
+
+
+def cam_to_base_transform(T_base_end, hand_eye, cfg):
+    from utils.camera_utils import compose_cam_to_base_transform
+
+    transform = compose_cam_to_base_transform(T_base_end, hand_eye, cfg)
+    transform[:3, 3] += target_offset_base_m(cfg)
+    return transform
 
 
 def placement_pose(cfg,xyz,rpy_deg=None):
@@ -139,7 +157,7 @@ def pick_and_place(robot,grasp6d,pre6d,cfg,place_target,place_duration=3.,releas
 def grasp_then_place(robot,camera,worker,window,cfg,args):
     """One G-triggered original grasp; one shared camera/model/robot session."""
     from . import geometry,motion
-    from utils.camera_utils import compose_cam_to_base_transform,load_hand_eye
+    from utils.camera_utils import load_hand_eye
     from utils.transforms import transform_grasp_pose_to_base,rotation_matrix_to_euler_zyx
     display=None
     def cancelled():
@@ -187,7 +205,7 @@ def grasp_then_place(robot,camera,worker,window,cfg,args):
                     if robot is None:
                         print(f"[Sequence:PREVIEW] grasp_camera_m={best.position.tolist()}；后续仅预览{args.floor}楼识别",flush=True)
                         return
-                    T=compose_cam_to_base_transform(snap.T_base_end,hand_eye,cfg)
+                    T=cam_to_base_transform(snap.T_base_end,hand_eye,cfg)
                     grasp6d,pre6d=transform_grasp_pose_to_base(best.position,best.tcp_rotation,T,pregrasp)
                     detail(f"[Sequence:GRASP_TARGET] frame={snap.frame_id} image_age_s={time.perf_counter()-snap.captured_at:.3f}；"
                            "使用按G后的同帧RGB-D和拍摄位姿，不叠加电梯目标修正",flush=True)

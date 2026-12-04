@@ -824,7 +824,6 @@ class Journey:
         if not self.want_grasp or not self.fresh(current.captured_at) or self.last_snapshot.captured_at <= self.grasp_after:
             return
         from utils.ordinary_grasp import select_best_grasp
-        from utils.camera_utils import compose_cam_to_base_transform
         from utils.transforms import transform_grasp_pose_to_base
         best = select_best_grasp(self.last)
         self.want_grasp = False
@@ -832,7 +831,7 @@ class Journey:
             self.log('未找到有效目标，G重试或N跳过。'); return
         snap = self.last_snapshot
         if self.robot is not None:
-            T = compose_cam_to_base_transform(snap.T_base_end, self.hand_eye, self.cfg)
+            T = grasp.cam_to_base_transform(snap.T_base_end, self.hand_eye, self.cfg)
             pre = self.cfg.get('grasp_pipeline', {}).get('grasp', {}).get('pregrasp_offset_m', .08)
             target, before = transform_grasp_pose_to_base(best.position, best.tcp_rotation, T, pre)
             success = grasp.pick_and_place(self.robot, target, before, self.cfg, self.place,

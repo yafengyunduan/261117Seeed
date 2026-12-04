@@ -64,6 +64,8 @@ grasp_pipeline:
   infer_every_live: 3
   grasp:
     depth_quantile: 0.5
+    # 夹取目标在完成手眼变换后的 base XYZ 补偿，单位米。
+    target_offset_base_m: [0.0, 0.050, 0.0]
     pregrasp_offset_m: 0.080
     insertion_depth_m: 0.015
     min_base_z_m: -0.01
