@@ -1,4 +1,4 @@
-"""RapidOCR 3.9.2 recognition-only CPU / existing PyTorch CUDA backend.
+"""RapidOCR 3.9.2 recognition-only CPU, PyTorch CUDA and Jetson TensorRT.
 
 No package installation, model downloading or camera/robot access occurs here.
 Only already present, explicitly named model files are loaded. The GPU path
@@ -170,16 +170,19 @@ def _build_cuda(threads: int, gpu_index: int, model_dir: Path) -> tuple[Recognit
 
 
 def build_ocr(threads: int = 4, device: str = "auto", gpu_index: int = 0, *,
-              model_dir: Optional[str | Path] = None) -> tuple[RecognitionOnlyOCR, dict[str, Any]]:
+              model_dir: Optional[str | Path] = None,
+              engine_path: Optional[str | Path] = None) -> tuple[RecognitionOnlyOCR, dict[str, Any]]:
     """Initialize exactly one recognition backend and return verified metadata.
 
-    ``auto`` tries the existing torch CUDA backend, then reports why CPU was
+    An explicit engine selects TensorRT. Otherwise ``auto`` tries torch CUDA, then reports why CPU was
     selected if that attempt fails. ``cuda`` is strict and raises any failure.
     This function never downloads models or changes installed packages. Detection
     and orientation models are not created because callers already crop glyphs.
     """
     if device not in {"auto", "cpu", "cuda"}:
         raise ValueError("OCR device 必须为 auto/cpu/cuda")
+    if engine_path is not None and device == "cpu":
+        raise ValueError("--ocr-engine 需要 --ocr-device cuda 或 auto")
     if not isinstance(threads, int) or isinstance(threads, bool) or not 1 <= threads <= 32:
         raise ValueError("threads 必须为 1 到 32 的整数")
     if not isinstance(gpu_index, int) or isinstance(gpu_index, bool) or gpu_index < 0:
@@ -187,7 +190,13 @@ def build_ocr(threads: int = 4, device: str = "auto", gpu_index: int = 0, *,
     if version("rapidocr") != "3.9.2":
         raise RuntimeError("此后端按 RapidOCR 3.9.2 验证，请先复核新版本接口；未自动安装或升级")
     reason = "明确选择 CPU"
-    if device in {"auto", "cuda"}:
+    if engine_path is not None:
+        from .tensorrt_ocr import build_tensorrt_ocr
+
+        engine, info = build_tensorrt_ocr(
+            threads, gpu_index, DEFAULT_MODEL_DIR if model_dir is None else Path(model_dir).expanduser(), engine_path)
+        reason = "已核验 Jetson TensorRT 原生 CUDA 识别预热"
+    elif device in {"auto", "cuda"}:
         try:
             engine, info = _build_cuda(threads, gpu_index,
                                        DEFAULT_MODEL_DIR if model_dir is None else Path(model_dir).expanduser())

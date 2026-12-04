@@ -6,6 +6,7 @@ created on import. Walking/boarding is an operator handoff, not navigation.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import math
 import multiprocessing as mp
 import os
@@ -137,6 +138,14 @@ def _worker(connection, requests, cfg, settings, journey):
         initialized=time.perf_counter()
         panel.warmup(cfg['camera'].get('color_height', 720), cfg['camera'].get('color_width', 1280))
         with terminal_output(settings.get('verbose',True)):
+            if settings.get('yolo_engine') is not None:
+                model = panel.model
+                print(f'[YOLO] TensorRT runtime={model.runtime} device={model.device} '
+                      f'gpu={model.gpu_name} warmup_gpu_ms={model.gpu_ms.value:.1f}', flush=True)
+            if settings.get('ocr_engine') is not None:
+                info = panel.ocr.backend_info
+                print(f"[OCR] TensorRT runtime={info['runtime']} device={info['actual_device']} "
+                      f"gpu={info['gpu_name']} warmup_gpu_ms={info['warmup_gpu_ms']:.1f}", flush=True)
             app.report_vision_ready(panel.ocr.backend_info,began,initialized)
         connection.send(('ready',))
         previous = None
@@ -266,14 +275,17 @@ class Journey:
                     'DISPLAY':list(initial.get('display_view_deg',settings['display_view_deg']))}
         self.state = SearchState(settings['search_timeout_s'], retry_plans=settings.get('search_retry_plans'))
         self.robot = self.camera = self.worker = None
+        self.show_window = not getattr(args, 'no_display', False)
         self.window = 'Elevator journey | G/N -> C -> U/D -> C -> floor/N -> C -> LCD'
         self.display = self.last = self.last_snapshot = None
         self.call_cache = None
         self.floor_cache = {}
+        self.current_button_labels = ()
         self.grasp_view = None
         self.rendered_result = self.rendered_panel = None
         self.generation = self.frame_id = self.failures = 0
         self.recognition_logged_generation = None
+        self.last_terminal_status = None
         self.tracker = app._tracker(options)
         self.request = None; self.typed = ''; self.floor = None
         self.floor_input_due = None
@@ -295,15 +307,20 @@ class Journey:
         printer=detail if verbose_only else print
         printer(f'[Journey:{self.state.phase}] {message}', flush=True)
 
-    def cancelled(self):
-        if self.display is not None:
-            cv2.imshow(self.window, self.display)
+    def window_key(self):
+        if not self.show_window:
+            return 255
         key = cv2.waitKey(1) & 255
         try:
-            visible = cv2.getWindowProperty(self.window, cv2.WND_PROP_VISIBLE) >= 1
+            return key if cv2.getWindowProperty(self.window, cv2.WND_PROP_VISIBLE) >= 1 else 27
         except cv2.error:
-            visible = False
-        if not visible or key in (27, 32):
+            return 27
+
+    def cancelled(self):
+        if self.show_window and self.display is not None:
+            cv2.imshow(self.window, self.display)
+        key = self.window_key()
+        if key in (27, 32):
             self.quit_home_requested = False
             self.skip_requested = False
             return True
@@ -333,7 +350,7 @@ class Journey:
 
     def enter_board(self):
         self.head(self.views['FLOOR'])
-        self.restore_terminal()
+        if self.show_window:self.restore_terminal()
         self.arrival_deadline = None
         self.state.enter('BOARD', time.perf_counter())
         text='到轿厢面板前站稳后按 C。'
@@ -354,7 +371,7 @@ class Journey:
         if self.floor is None:
             self.log('开始LCD楼层识别；请输入到站目标楼层（仅用于显示比较），无需回车；N回零退出。')
         else:
-            self.restore_terminal()
+            if self.show_window:self.restore_terminal()
             self.arrival_deadline = time.perf_counter()+self.settings['arrival_timeout_s']
             self.log(f'等待独立稳定的当前楼层={self.floor}；N跳过识别并回零退出。')
 
@@ -396,7 +413,7 @@ class Journey:
                 self.log('N跳过楼层按键，转到 LCD 观察姿态。')
                 self.enter_display(target)
             else:
-                self.restore_terminal()
+                if self.show_window:self.restore_terminal()
                 self.home = True
                 self.state.enter('DONE', time.perf_counter())
                 self.log('N跳过最后的LCD识别阶段，自动回零退出。' if self.robot is not None else 'N跳过最后的LCD识别阶段，退出预览。')
@@ -405,7 +422,7 @@ class Journey:
         return True
 
     def enable_floor_terminal(self):
-        """Read floor digits and the LCD handoff key without Enter."""
+        """Enable single-key input on the active terminal."""
         if self.terminal_state is not None or not sys.stdin.isatty():
             return
         try:
@@ -426,7 +443,9 @@ class Journey:
         if self.terminal_state is not None:
             fd = self.terminal_state[0]
             if not select.select([fd], [], [], 0)[0]:return None
-            value = os.read(fd, 1).decode('ascii', errors='ignore')
+            data = os.read(fd, 1)
+            if not data:return 'stop'
+            value = data.decode('ascii', errors='ignore')
             return 'stop' if value in (' ', '\x1b', 's', 'S') else value
         if sys.stdin.isatty() and select.select([sys.stdin], [], [], 0)[0]:
             return sys.stdin.readline().strip()
@@ -437,6 +456,7 @@ class Journey:
         self.last = self.last_snapshot = self.request = None
         self.call_cache = None
         self.floor_cache.clear()
+        self.current_button_labels = ()
         self.typed = ''; self.floor_input_due = None
         self.rendered_result = self.rendered_panel = None
         self.tracker.reset()
@@ -473,7 +493,7 @@ class Journey:
             if snap is not None:
                 if snap.captured_at>=until:break
                 frames += 1
-                self.display = snap.color.copy()
+                if self.show_window:self.display = snap.color.copy()
                 if anchor is None:
                     anchor, since = snap.T_base_end, snap.captured_at
                 delta,angle = geometry.pose_difference(anchor,snap.T_base_end)
@@ -593,7 +613,7 @@ class Journey:
 
     def remember_floors(self, snapshot, result, now):
         self.floor_memory(now)
-        if result.errors or result.panel_bbox is None or not self.tracker.panel.stable:return
+        if result.errors or result.panel_bbox is None or not self.tracker.panel.stable:return ()
         labels = {b.text for b in result.buttons if b.text is not None}
         associations = tuple(self.tracker.remembered_associations(result, now=now))
         labels.update(a.label for a in associations)
@@ -624,6 +644,7 @@ class Journey:
                         del self.floor_cache[label]
                         break
         self.floor_cache.update(updates)
+        return tuple(updates)
 
     def check_floor_conflicts(self, label, button, now):
         if not self.fresh(now):return
@@ -694,7 +715,7 @@ class Journey:
             if arrival_target:
                 self.floor = value
                 self.arrival_deadline = now+self.settings['arrival_timeout_s']
-                self.restore_terminal()
+                if self.show_window:self.restore_terminal()
                 self.log(f'到站目标设为{value}；仅比较LCD显示，N回零退出。')
                 return
             if self.fresh(now):self.remember_floors(self.last_snapshot, self.last, now)
@@ -760,7 +781,7 @@ class Journey:
                     kind = self.KINDS[self.state.phase]
                     def capture():
                         snapshot = self.snapshot(with_arm_feedback=True)
-                        if snapshot is not None:self.display = snapshot.color.copy()
+                        if self.show_window and snapshot is not None:self.display = snapshot.color.copy()
                         return snapshot
                     def refresh():
                         self.generation += 1
@@ -884,22 +905,56 @@ class Journey:
         if snap.generation != self.generation or not 0 <= now-snap.captured_at <= self.settings['max_observation_age_s']:
             return
         self.last_snapshot, self.last = snap, result
-        confirmed = None
         if self.state.phase == 'CALL':
             if result.state == 'STABLE' and len(result.pair) == 2:
                 self.call_cache = snap, result
-                confirmed = '外呼上下键'
             elif result.state in ('EXTRA_BUTTONS', 'AMBIGUOUS', 'CLUTTERED', 'INVALID_FRAME', 'INVALID_TIMESTAMP'):
                 self.call_cache = None
         elif self.state.phase == 'FLOOR':
             self.tracker.update(result, self.generation, camera_pose=snap.T_base_end, now=now)
-            self.remember_floors(snap, result, now)
-            if self.floor_cache:
-                confirmed = f'首批楼层 {sorted(self.floor_cache)}'
-        if (confirmed is not None and self.state.started_at is not None
+            self.current_button_labels = self.remember_floors(snap, result, now)
+
+    def report_terminal_status(self, now):
+        phase = self.state.phase
+        fresh = self.fresh(now)
+        confirmed = False
+        if phase == 'GRASP':
+            grasps = self.last if fresh else ()
+            candidates = Counter(grasp.class_name for grasp in grasps if grasp.is_valid)
+            if candidates:
+                from utils.ordinary_grasp import select_best_grasp
+                labels = '、'.join(f'{name} ×{count}' for name, count in sorted(candidates.items()))
+                message = f'可夹取目标：{labels}。G 默认选择 {select_best_grasp(grasps).class_name}。'
+            else:
+                message = '暂无可夹取目标。'
+        elif phase == 'CALL':
+            confirmed = self.ready(now)
+            message = '可输入：U=UP（上行）、D=DOWN（下行）。' if confirmed else '可输入：暂无，等待外呼两键稳定。'
+        elif phase == 'FLOOR':
+            floors = set(self.floor_memory(now))
+            if fresh:
+                floors.update(self.current_button_labels)
+            confirmed = bool(floors)
+            labels = '、'.join(sorted(floors, key=int))
+            message = f'可输入楼层：{labels}。' if confirmed else '可输入楼层：暂无，等待稳定识别。'
+        elif phase == 'DISPLAY':
+            if fresh and self.last.state == 'STABLE' and self.last.current_floor is not None:
+                message = f'当前楼层：{self.last.current_floor}（稳定）。'
+            elif fresh and self.last.observed_floor is not None:
+                message = f'当前楼层：{self.last.observed_floor}（待确认）。'
+            else:
+                message = '当前楼层：未识别。'
+        else:
+            return
+        status = phase, self.generation, message
+        if status == self.last_terminal_status:
+            return
+        self.last_terminal_status = status
+        if (confirmed and self.state.started_at is not None
                 and self.recognition_logged_generation != self.generation):
-            self.log(f'{confirmed}已确认，用时 {now-self.state.started_at:.2f} 秒。')
+            message += f'首次确认用时 {now-self.state.started_at:.2f} 秒。'
             self.recognition_logged_generation = self.generation
+        self.log(message)
 
     def draw(self, current):
         from . import perception
@@ -957,13 +1012,20 @@ class Journey:
         from drivers.camera import make_camera
         from utils.camera_utils import load_hand_eye
         ocr = self.options['ocr']
-        infer = dict(device=self.args.device, roi=None, max_side=1200, geometry_only=False, ocr_threads=2,
+        infer = dict(device=self.args.device, yolo_engine=getattr(self.args, 'yolo_engine', None),
+                     ocr_engine=getattr(self.args, 'ocr_engine', None),
+                     roi=None, max_side=1200, geometry_only=False, ocr_threads=2,
                      verbose=terminal_verbose(),
                      ocr_min_score=ocr['min_confidence'], ocr_device=ocr['device'], ocr_preprocessing=ocr['preprocessing'],
                      ocr_gpu_index=ocr['gpu_index'], ocr_model_dir=ROOT/ocr['model_dir'], workflow_evidence=True,
                      ocr_buttons_per_update=ocr.get('buttons_per_update',4), ocr_refresh_s=ocr.get('refresh_s',2.))
         try:
             began=time.perf_counter()
+            if not self.show_window:
+                self.enable_floor_terminal()
+                if self.terminal_state is None:
+                    raise RuntimeError('--no-display 需要交互终端。SSH 远程执行时请分配 TTY。')
+                self.log('终端按键无需回车。Q 回零退出，空格或 Esc 停止。')
             self.log('初始化相机和识别。')
             self.worker = JourneyWorker(self.cfg, infer, self.settings)
             camera_began=time.perf_counter()
@@ -971,12 +1033,18 @@ class Journey:
             camera_ready=time.perf_counter()
             self.log(f'[Startup] camera_open_s={camera_ready-camera_began:.2f}',verbose_only=True)
             self.K, self.D = np.asarray(self.camera.K).copy(), np.asarray(self.camera.D).copy()
-            cv2.namedWindow(self.window, cv2.WINDOW_NORMAL)
-            def show_startup(color):
-                self.display=color.copy()
-                cv2.putText(self.display, 'Loading shared YOLO/OCR | Q=exit', (8,32),
-                            cv2.FONT_HERSHEY_SIMPLEX, .6, (0,255,255), 2)
-            self.worker.wait_ready(on_wait=app.startup_preview(self.camera,show_startup,self.cancelled))
+            if self.show_window:
+                cv2.namedWindow(self.window, cv2.WINDOW_NORMAL)
+                def show_startup(color):
+                    self.display=color.copy()
+                    cv2.putText(self.display, 'Loading shared YOLO/OCR | Q=exit', (8,32),
+                                cv2.FONT_HERSHEY_SIMPLEX, .6, (0,255,255), 2)
+                wait_input = app.startup_preview(self.camera,show_startup,self.cancelled)
+            else:
+                def wait_input():
+                    if self.cancelled():raise motion.MotionCancelled('初始化已取消')
+            self.worker.wait_ready(on_wait=wait_input)
+            if not self.show_window:wait_input()
             self.log(f'[Startup] vision_remaining_s={time.perf_counter()-camera_ready:.2f} '
                      f'vision_and_camera_s={time.perf_counter()-began:.2f}',verbose_only=True)
             self.hand_eye = None
@@ -1006,11 +1074,12 @@ class Journey:
                     continue
                 now = current.captured_at
                 self.receive(now)
+                self.report_terminal_status(now)
                 queued_request=self.request
                 # Consume N/Q before dispatching a queued button press or head retry.
-                self.draw(current)
-                key = cv2.waitKey(1) & 255
-                if key in (27,32) or cv2.getWindowProperty(self.window,cv2.WND_PROP_VISIBLE) < 1:
+                if self.show_window:self.draw(current)
+                key = self.window_key()
+                if key in (27,32):
                     self.quit_home_requested = False
                     raise motion.MotionCancelled('用户停止')
                 if key in (ord('q'),ord('Q')):
@@ -1089,4 +1158,5 @@ class Journey:
                 self.log('已停止当前动作，退出任务。')
             return 0 if self.quit_home_requested else 130
         finally:
-            app.finish_elevator(self.robot,self.camera,self.worker,self.home,restore_terminal=self.restore_terminal)
+            app.finish_elevator(self.robot,self.camera,self.worker,self.home,
+                                restore_terminal=self.restore_terminal,close_windows=self.show_window)

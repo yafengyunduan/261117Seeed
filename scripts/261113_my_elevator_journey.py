@@ -24,8 +24,11 @@ def parse_args(argv=None):
     mode.add_argument('--dry-run', action='store_true', help='默认：相机识别，不初始化机器人')
     mode.add_argument('--simulate', action='store_true', help='无设备的合成状态/几何计划')
     p.add_argument('--device')
+    p.add_argument('--yolo-engine', type=Path, help='Jetson 原生 TensorRT YOLOE 引擎，配合 --device 0')
     p.add_argument('--ocr-device', choices=('cuda','cpu','auto'))
+    p.add_argument('--ocr-engine', type=Path, help='Jetson 原生 TensorRT PP-OCRv6 引擎，配合 --ocr-device cuda')
     p.add_argument('--verbose',action='store_true',help='输出详细识别、轨迹和反馈日志')
+    p.add_argument('--no-display', action='store_true', help='关闭图像窗口，通过交互终端按键操作')
     p.add_argument('--press-stage', choices=('approach','contact'), default='contact',
                    help='contact 执行触压，approach 到前置点后结束按键动作')
     p.add_argument('--standoff-m', type=float, help='按钮估计表面前的停靠距离，默认读取 elevator.standoff_m')
@@ -117,6 +120,8 @@ def main(argv=None):
         args.device = str(cfg.get('yolo',{}).get('device','0')) if args.device is None else args.device
         cfg.setdefault('yolo',{})['device'] = args.device
         if args.ocr_device is not None: options['ocr']['device'] = args.ocr_device
+        if args.ocr_engine is not None and options['ocr']['device'] == 'cpu':
+            raise ValueError('--ocr-engine 需要 --ocr-device cuda 或 auto')
         if args.standoff_m is not None:
             if not .03 <= args.standoff_m <= .25: raise ValueError('standoff-m需0.03..0.25米')
             options['elevator']['standoff_m'] = args.standoff_m

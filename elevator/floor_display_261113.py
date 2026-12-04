@@ -223,7 +223,8 @@ class DisplayOCR:
         # One small recognition crop; a second polarity is only a retry after
         # weak/non-numeric output. No full-frame OCR or text detector is loaded.
         tick = time.perf_counter()
-        if self.info['actual_device'].startswith('cuda'):
+        torch_cuda = self.info.get('actual_backend') == 'torch_cuda'
+        if torch_cuda:
             import torch
             torch.cuda.synchronize(self.info['gpu_index'])
         value = None
@@ -239,7 +240,7 @@ class DisplayOCR:
                 value = found
             if normalize_floor(value[0]) is not None and value[1] >= .80:
                 break
-        if self.info['actual_device'].startswith('cuda'):
+        if torch_cuda:
             torch.cuda.synchronize(self.info['gpu_index'])
         return value, (time.perf_counter()-tick)*1000
 

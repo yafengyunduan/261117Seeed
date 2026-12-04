@@ -560,6 +560,73 @@ class JourneyRuntimeTests(unittest.TestCase):
         self.assertFalse(any(e[0] in ('ready','robot_start','head','move','switch_gripper','robot_finish') for e in events))
         self.assertIn(('camera_close',),events);self.assertIn(('worker_close',),events)
 
+    def test_no_display_runs_all_stages_with_terminal_keys_and_no_window_calls(self):
+        cfg,options,settings,args=self.settings()
+        args.execute=False
+        args.no_display=True
+        clock,events=Clock(),[]
+        camera=FakeCamera(clock,events)
+        master,slave=pty.openpty()
+        with ExitStack() as stack:
+            stack.callback(os.close,master)
+            stream=stack.enter_context(os.fdopen(slave,'r'))
+            original=termios.tcgetattr(stream.fileno())
+            stack.enter_context(patch.object(j.sys,'stdin',stream))
+            stack.enter_context(patch.object(j.app,'_tracker',return_value=FakeTracker()))
+            stack.enter_context(patch.object(j.time,'perf_counter',side_effect=clock))
+            stack.enter_context(patch('drivers.camera.make_camera',return_value=camera))
+            stack.enter_context(patch.object(j.motion,'Robot',side_effect=AssertionError('robot')))
+            for name in ('namedWindow','imshow','waitKey','getWindowProperty','destroyAllWindows'):
+                stack.enter_context(patch.object(j.cv2,name,side_effect=AssertionError(name)))
+            owner=j.Journey(cfg,options,settings,args)
+            worker=FakeWorker(owner,events,'complete')
+            stack.enter_context(patch.object(j,'JourneyWorker',return_value=worker))
+            stack.enter_context(patch.object(owner,'arm_view_limits',return_value=FakeRobot([]).arm_position_limits()))
+            receive=worker.receive
+            def receive_grasp():
+                reading=receive()
+                if reading is not None and worker.kind=='grasp':
+                    return reading[0],[NS(is_valid=True,class_name='banana',conf=.9),
+                                       NS(is_valid=False,class_name='panel',conf=.99)]
+                return reading
+            worker.receive=receive_grasp
+            report=owner.report_terminal_status
+            sent=set()
+            def report_and_send_key(now):
+                report(now)
+                self.assertLess(now,18.,'Headless journey stopped advancing')
+                phase=owner.state.phase
+                waiting={'WAIT_CALL':b'c','BOARD':b'c','WAIT_DISPLAY':b'c'}
+                key=waiting.get(phase)
+                if phase=='GRASP' and owner.fresh(now):key=b'g'
+                if phase=='CALL' and owner.ready(now):key=b'u'
+                if phase=='FLOOR' and '3' in owner.floor_memory(now):key=b'3'
+                if key is not None and phase not in sent:
+                    sent.add(phase)
+                    os.write(master,key)
+            stack.enter_context(patch.object(owner,'report_terminal_status',side_effect=report_and_send_key))
+            output=stack.enter_context(redirect_stdout(io.StringIO()))
+            self.assertEqual(owner.run(),0)
+            self.assertEqual(termios.tcgetattr(stream.fileno()),original)
+        self.assertEqual(sent,{'GRASP','WAIT_CALL','CALL','BOARD','FLOOR','WAIT_DISPLAY'})
+        self.assertEqual(owner.floor,'3')
+        self.assertIn(('camera_close',),events);self.assertIn(('worker_close',),events)
+        for message in ('可夹取目标：banana','可输入：U=UP','可输入楼层：3','当前楼层：3（稳定）'):
+            self.assertIn(message,output.getvalue())
+        self.assertNotIn('可夹取目标：panel',output.getvalue())
+
+    def test_no_display_without_tty_fails_before_opening_devices(self):
+        cfg,options,settings,args=self.settings()
+        args.no_display=True
+        with patch.object(j.sys,'stdin',NS(isatty=lambda:False)), \
+                patch.object(j.app,'_tracker',return_value=FakeTracker()), \
+                patch.object(j,'JourneyWorker',side_effect=AssertionError('worker')), \
+                patch('drivers.camera.make_camera',side_effect=AssertionError('camera')), \
+                patch.object(j.motion,'Robot',side_effect=AssertionError('robot')), \
+                patch.object(j.cv2,'destroyAllWindows',side_effect=AssertionError('window')):
+            with self.assertRaisesRegex(RuntimeError,'需要交互终端'):
+                j.Journey(cfg,options,settings,args).run()
+
     def test_three_search_windows_timeout_home_and_no_button_action(self):
         code,events,owner,worker=self.flow('timeout')
         self.assertEqual(code,2); self.assertEqual(owner.state.phase,'TIMEOUT')

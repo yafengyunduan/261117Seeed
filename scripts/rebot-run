@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+launcher_path="$(readlink -f -- "$0")"
+cd -- "$(dirname -- "$launcher_path")/.."
+
+rebot_python="${REBOT_PYTHON:-$HOME/.local/share/rebotarm-jetson-preview/bin/python}"
+if [[ -z "${REBOT_PYTHON:-}" && ! -x "$rebot_python" ]]; then
+    rebot_python=python3
+fi
+
+mode=(--execute)
+for argument in "$@"; do
+    case "$argument" in
+        --execute|--dry-run|--simulate|-h|--help)
+            mode=()
+            break
+            ;;
+    esac
+done
+
+exec "$rebot_python" -u scripts/261113_my_elevator_journey.py \
+    "${mode[@]}" --no-display --device 0 --ocr-device cuda \
+    --yolo-engine models/261120_yoloe_tensorrt/yoloe-26l-seg.engine \
+    --ocr-engine models/261120_ppocrv6_tensorrt/PP-OCRv6_rec_small.engine \
+    "$@"

@@ -67,7 +67,8 @@ class JourneyEntryTests(unittest.TestCase):
             self.assertEqual(entry.main([]),0)
         cfg,options,settings,args=factory.call_args.args
         original=app.read_yaml(ROOT/'config/261105_my_elevator.yaml')
-        self.assertFalse(args.execute);self.assertEqual(args.press_stage,'contact')
+        self.assertFalse(args.execute);self.assertFalse(args.no_display)
+        self.assertEqual(args.press_stage,'contact')
         self.assertEqual(options['elevator']['panel_type'],'physical')
         self.assertEqual(options['elevator']['press_travel_m'],original['elevator']['press_travel_m'])
         self.assertEqual(options['ocr']['min_confidence'],original['ocr']['min_confidence'])
@@ -180,6 +181,9 @@ class JourneyEntryTests(unittest.TestCase):
             factory.return_value.run.return_value=0
             self.assertEqual(entry.main(['--execute','--press-stage','approach']),0)
         self.assertEqual(factory.call_args.args[3].press_stage,'approach')
+
+    def test_no_display_is_opt_in(self):
+        self.assertTrue(entry.parse_args(['--dry-run','--no-display']).no_display)
 
     def test_floor_input_pause_can_be_adjusted_without_changing_config(self):
         with patch.object(entry,'Journey') as factory:

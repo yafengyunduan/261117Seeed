@@ -554,15 +554,57 @@ class JourneyMethodTests(unittest.TestCase):
     def test_terminal_q_and_stop_work_while_per_key_input_is_active(self):
         master,slave=pty.openpty();stream=os.fdopen(slave,'r',buffering=1)
         try:
-            with patch.object(journey.sys,'stdin',stream),patch.object(journey.cv2,'waitKey',return_value=-1), \
+            with patch.object(journey.sys,'stdin',stream),patch.object(journey.cv2,'waitKey',return_value=-1) as gui, \
                     patch.object(journey.cv2,'getWindowProperty',return_value=1):
                 self.flow.enable_floor_terminal()
-                for key,home in ((b'q',True),(b' ',False),(b's',False)):
-                    os.write(master,key)
-                    self.assertTrue(self.flow.cancelled())
-                    self.assertEqual(self.flow.quit_home_requested,home)
+                for show_window in (True,False):
+                    self.flow.show_window=show_window
+                    gui.reset_mock()
+                    for key,home in ((b'q',True),(b' ',False),(b's',False),(b'\x1b',False)):
+                        os.write(master,key)
+                        self.assertTrue(self.flow.cancelled())
+                        self.assertEqual(self.flow.quit_home_requested,home)
+                    if not show_window:gui.assert_not_called()
         finally:
             self.flow.restore_terminal();stream.close();os.close(master)
+
+    def test_terminal_choices_follow_call_cache_expiry(self):
+        result = self.call_result()
+        self.evidence('CALL', result)
+        self.flow.call_cache = self.flow.last_snapshot, result
+        self.flow.last = self.call_result(stable=False)
+        with patch.object(self.flow, 'log') as log:
+            self.flow.report_terminal_status(100.5)
+            self.flow.report_terminal_status(101.)
+            log.assert_called_once()
+            self.assertIn('U=UP（上行）、D=DOWN（下行）',log.call_args.args[0])
+            self.flow.report_terminal_status(102.1)
+            self.assertIn('等待外呼两键稳定',log.call_args.args[0])
+
+    def test_terminal_lists_floors_in_numeric_order_with_or_without_press_cache(self):
+        self.evidence('FLOOR',self.panel_result(('10','-1','2')))
+        self.flow.options['elevator']['floor_cache_until_update']=False
+        self.flow.options['elevator']['stable_snapshot_age_s']=0.
+        self.flow.worker.receive.return_value=self.flow.last_snapshot,self.flow.last
+        self.flow.receive(100.2)
+        self.assertFalse(self.flow.floor_memory(100.2))
+        with patch.object(self.flow,'log') as log:
+            self.flow.report_terminal_status(100.2)
+            self.assertIn('可输入楼层：-1、2、10',log.call_args.args[0])
+            self.flow.report_terminal_status(101.)
+            self.assertIn('可输入楼层：暂无',log.call_args.args[0])
+
+    def test_terminal_distinguishes_live_lcd_candidate_and_confirmed_floor(self):
+        result=NS(state='UNSTABLE',current_floor=None,observed_floor='4')
+        self.evidence('DISPLAY',result)
+        with patch.object(self.flow,'log') as log:
+            self.flow.report_terminal_status(100.2)
+            self.assertIn('4（待确认）',log.call_args.args[0])
+            self.flow.last=NS(state='STABLE',current_floor='5',observed_floor='5')
+            self.flow.report_terminal_status(100.3)
+            self.assertIn('5（稳定）',log.call_args.args[0])
+            self.flow.report_terminal_status(101.)
+            self.assertIn('当前楼层：未识别',log.call_args.args[0])
 
     def test_floor_press_records_target_restores_display_pose_and_clears_old_evidence(self):
         self.evidence('FLOOR', self.panel_result(('3',)))

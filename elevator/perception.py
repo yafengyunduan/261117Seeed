@@ -417,11 +417,14 @@ class FrameResult(_FrameResult):
 class ButtonOCR(_OCRBatch):
     """One recognition-only backend; preserve verified legacy batch voting."""
     def __init__(self, threads: int = 4, min_score: float = .80,
-                 device: str = "auto", gpu_index: int = 0, model_dir: Optional[Path] = None):
+                 device: str = "auto", gpu_index: int = 0, model_dir: Optional[Path] = None, *,
+                 engine_path: Optional[Path] = None):
         from rapidocr.ch_ppocr_rec import TextRecInput
         self.input_type = TextRecInput
-        self.engine, self.backend_info = backend.build_ocr(threads=threads, device=device,
-                                                           gpu_index=gpu_index, model_dir=model_dir)
+        choices = dict(threads=threads, device=device, gpu_index=gpu_index, model_dir=model_dir)
+        if engine_path is not None:
+            choices["engine_path"] = engine_path
+        self.engine, self.backend_info = backend.build_ocr(**choices)
         self.min_score = min_score
         self.last_patch_candidates = 0
         self.last_inference_stats = {}
@@ -711,11 +714,21 @@ class PanelPerception(object):
                 raise FileNotFoundError(f"Existing YOLO weights missing: {model_path}")
             import torch
             torch.set_num_threads(threads)
-            self.model, self.yolo_options = load_yolo(cfg, project_root=ROOT,
-                                                       device_override=getattr(args, "device", None))
+            device = getattr(args, "device", None)
+            engine_path = getattr(args, "yolo_engine", None)
+            if engine_path is None:
+                self.model, self.yolo_options = load_yolo(cfg, project_root=ROOT, device_override=device)
+            else:
+                from .tensorrt_yolo import TensorRTYolo
+
+                yolo_cfg, det_cfg = cfg["yolo"], cfg.get("detection", {})
+                classes = list(yolo_cfg.get("custom_classes", [])) if yolo_cfg.get("use_world", True) else []
+                self.model = TensorRTYolo(engine_path, model_path, classes, device or yolo_cfg.get("device", "0"))
+                self.yolo_options = dict(device=self.model.device, conf=float(det_cfg.get("conf_threshold", .25)),
+                                         iou=float(det_cfg.get("iou_threshold", .45)), tensorrt=True)
         self.ocr = ButtonOCR(threads, float(getattr(args, "ocr_min_score", .80)),
                              str(getattr(args, "ocr_device", "auto")), int(getattr(args, "ocr_gpu_index", 0)),
-                             getattr(args, "ocr_model_dir", None))
+                             getattr(args, "ocr_model_dir", None), engine_path=getattr(args, "ocr_engine", None))
         if self.ocr_preprocessing == "bright_dark":
             self.ocr = GeneralizedOCR(self.ocr)
         self.backend_info = self.ocr.backend_info
@@ -746,6 +759,8 @@ class PanelPerception(object):
                 result.yolo_detections = [{"class_name": d.class_name, "confidence": float(d.conf),
                                            "bbox_xyxy": d.bbox_xyxy, "evidence": "CURRENT_YOLO"} for d in yolo]
             except Exception as exc:
+                if self.yolo_options.get("tensorrt"):
+                    raise
                 result.tracking["yolo_error"] = f"{type(exc).__name__}: {exc}"
             result.timings_ms["yolo"] = (time.perf_counter()-start)*1000
         start = time.perf_counter()

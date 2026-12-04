@@ -59,6 +59,10 @@ class BackendChecks(unittest.TestCase):
         self.assertEqual(info["requested_device"], "cpu")
         self.assertTrue(info["recognition_only"])
 
+    def test_cpu_rejects_an_explicit_tensorrt_engine(self):
+        with self.assertRaisesRegex(ValueError, "--ocr-engine"):
+            backend.build_ocr(device="cpu", engine_path="candidate.engine")
+
     def test_missing_model_fails_without_downloading(self):
         from rapidocr.utils.download_file import DownloadFile
         with patch.object(Path, "is_file", return_value=False), \

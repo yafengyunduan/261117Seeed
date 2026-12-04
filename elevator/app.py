@@ -724,7 +724,7 @@ def automatic_floor_ready(floor,snapshot,result,tracker,now,generation,min_score
     return True
 
 
-def finish_elevator(robot,camera,worker,home,*,restore_terminal=None):
+def finish_elevator(robot,camera,worker,home,*,restore_terminal=None,close_windows=True):
     """Release vision, finish the arm session, and return to the caller."""
     import cv2
     active=sys.exc_info()[1]
@@ -740,7 +740,7 @@ def finish_elevator(robot,camera,worker,home,*,restore_terminal=None):
     if restore_terminal is not None:clean('terminal',restore_terminal)
     if camera is not None:clean('camera',camera.close)
     if worker is not None:clean('worker',worker.close)
-    clean('windows',cv2.destroyAllWindows)
+    if close_windows:clean('windows',cv2.destroyAllWindows)
     if robot is not None:clean('robot',lambda:robot.finish_task(home=home))
     if errors and active is None:raise RuntimeError('退出清理未全部确认：'+'; '.join(errors))
 

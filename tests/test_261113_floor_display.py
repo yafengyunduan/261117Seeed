@@ -224,6 +224,12 @@ class OCRAndEntryTests(unittest.TestCase):
         self.assertEqual(reader.read(patch_image)[0], ('5',.98))
         self.assertEqual(engine.text_rec.call_count, 3)
 
+    def test_native_cuda_reader_does_not_synchronize_torch(self):
+        reader, _ = self.ocr([('6', .99)])
+        reader.info.update(actual_backend='tensorrt_cuda', actual_device='cuda:0', gpu_index=0)
+        with patch('torch.cuda.synchronize', side_effect=AssertionError('Torch CUDA used')):
+            self.assertEqual(reader.read(np.zeros((48, 48, 3), np.uint8))[0], ('6', .99))
+
     def test_bad_ocr_output_structure_and_score_are_reported(self):
         for raw in (NS(txts=None,scores=None), NS(txts=['6'],scores=[]), NS(txts=['6'],scores=[float('nan')])):
             reader, engine = self.ocr([]); engine.text_rec.side_effect = None; engine.text_rec.return_value = raw

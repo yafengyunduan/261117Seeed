@@ -1,26 +1,29 @@
 {
   "schema_version": 1,
-  "snapshot_date": "2026-11-17",
+  "snapshot_date": "2026-12-04",
   "automatic_download": false,
-  "note": "Assets are deliberately not included in Git. Restore from the validated local project; calibration is hardware-specific.",
+  "note": "Download the default models from their pinned upstream releases. Calibration hashes refer to the original hardware.",
   "assets": [
     {
       "path": "mobileclip2_b.ts",
       "size_bytes": 253794476,
       "sha256": "35d7f213e4d75f38514e4656ad3cb91158bd33e3805d8ac349f23b186f66982f",
-      "required_for": "YOLOE text encoder"
+      "required_for": "YOLOE text encoder",
+      "download_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/mobileclip2_b.ts"
     },
     {
       "path": "models/261104_my_rapidocr_torch/PP-OCRv6_rec_small.pth",
       "size_bytes": 21326017,
       "sha256": "0107b2ad694ccc9b1db7cf9ed3ffbc93d1795d9e08d9cf823127243a87bce516",
-      "required_for": "OCR recognition"
+      "required_for": "PyTorch CUDA OCR",
+      "download_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/torch/PP-OCRv6/rec/PP-OCRv6_rec_small.pth"
     },
     {
       "path": "models/261104_my_rapidocr_torch/ppocrv6_dict.txt",
       "size_bytes": 74947,
       "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
-      "required_for": "OCR recognition"
+      "required_for": "PyTorch CUDA and TensorRT OCR dictionary",
+      "download_url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/paddle/PP-OCRv6/rec/PP-OCRv6_rec_small/ppocrv6_dict.txt"
     },
     {
       "path": "models/yolo11n.pt",
@@ -32,7 +35,8 @@
       "path": "models/yoloe-26l-seg.pt",
       "size_bytes": 79417413,
       "sha256": "a612d2d505f24e14d87ec82d688b823b6cb600646664f16125ce6c84ce360da9",
-      "required_for": "default detector"
+      "required_for": "default detector",
+      "download_url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yoloe-26l-seg.pt"
     },
     {
       "path": "models/yoloe-26s-seg.pt",
